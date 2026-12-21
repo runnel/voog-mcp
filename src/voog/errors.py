@@ -5,6 +5,8 @@ from typing import Any
 
 from mcp.types import CallToolResult, TextContent
 
+from voog._secrets import redact_secrets
+
 
 def error_response(
     message: str,
@@ -42,20 +44,26 @@ def error_response(
                 f"{sorted(overlap)}; use a distinct top-level key"
             )
         payload.update(extra)
+    text = json.dumps(redact_secrets(payload), indent=2, ensure_ascii=False)
     return CallToolResult(
-        content=[TextContent(type="text", text=json.dumps(payload, indent=2, ensure_ascii=False))],
+        content=[TextContent(type="text", text=text)],
         isError=True,
     )
 
 
 def success_response(data: Any, *, summary: str = "") -> list[TextContent]:
-    """Return a tool success response with optional human-readable summary."""
+    """Return a tool success response with optional human-readable summary.
+
+    Credential fields in *data* are replaced on the way out — see
+    :mod:`voog._secrets`.
+    """
+    text = json.dumps(redact_secrets(data), indent=2, ensure_ascii=False)
     if summary:
         return [
             TextContent(type="text", text=summary),
-            TextContent(type="text", text=json.dumps(data, indent=2, ensure_ascii=False)),
+            TextContent(type="text", text=text),
         ]
-    return [TextContent(type="text", text=json.dumps(data, indent=2, ensure_ascii=False))]
+    return [TextContent(type="text", text=text)]
 
 
 class RequestBudgetExceeded(RuntimeError):

@@ -38,6 +38,7 @@ import os
 
 from mcp.types import CallToolResult, TextContent, Tool
 
+from voog._secrets import scrub_contents
 from voog._security import validate_host
 from voog.client import VoogClient
 from voog.errors import error_response, success_response
@@ -135,11 +136,11 @@ def _resolve_token(arguments: dict) -> tuple[str | None, str | None]:
                 f"voog_list_my_sites: env var {token_env!r} is set but empty "
                 "(check your .env or shell export)"
             )
-        return resolved, None
+        return resolved.strip(), None
     if token:
         if not isinstance(token, str) or not token.strip():
             return None, "voog_list_my_sites: token must be a non-empty string"
-        return token, None
+        return token.strip(), None
     return None, "voog_list_my_sites: supply token_env= (preferred) or token="
 
 
@@ -162,6 +163,11 @@ def _voog_list_my_sites(arguments: dict, _unused_client) -> list[TextContent] | 
     err = validate_host(host, tool_name="voog_list_my_sites")
     if err:
         return error_response(err)
+    # The dispatcher only knows the configured sites' tokens, not this one.
+    return scrub_contents(_probe_sites(host, token), [token])
+
+
+def _probe_sites(host: str, token: str) -> list[TextContent] | CallToolResult:
     try:
         client = VoogClient(host=host, api_token=token)
         sites = client.get("/me/sites")

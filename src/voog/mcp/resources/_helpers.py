@@ -32,6 +32,8 @@ from collections.abc import Callable
 
 from mcp.server.lowlevel.helper_types import ReadResourceContents
 
+from voog._secrets import redact_secrets
+
 # Re-exported so resource modules can use the type annotation without
 # importing from the SDK's lowlevel namespace themselves.
 __all__ = ["ReadResourceContents", "json_response", "parse_id", "prefix_matcher", "text_response"]
@@ -74,11 +76,12 @@ def json_response(data) -> list[ReadResourceContents]:
 
     Uses ``indent=2`` and ``ensure_ascii=False`` so non-ASCII content
     (Estonian characters, emojis, etc.) round-trips cleanly without
-    \\uXXXX escaping.
+    \\uXXXX escaping. Credential fields are replaced — see
+    :mod:`voog._secrets`.
     """
     return [
         ReadResourceContents(
-            content=json.dumps(data, indent=2, ensure_ascii=False),
+            content=json.dumps(redact_secrets(data), indent=2, ensure_ascii=False),
             mime_type="application/json",
         )
     ]

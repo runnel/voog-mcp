@@ -108,6 +108,34 @@ Procedure:
 If you use `api_key_env` (recommended) with a `.env` file, also
 verify the `.env` is in `.gitignore` and was never committed.
 
+## Credentials in API responses
+
+Some Voog endpoints return credentials in a plain read: `GET /people`
+includes the token owner's `api_token`, and
+`GET /ecommerce/v1/delivery_provider_configs` includes the provider's
+`config.password`. A tool result ends up in the LLM context and the host's
+transcript, so since v1.5.1 the MCP server filters its output
+(`voog._secrets`):
+
+- a field whose name ends in `api_token`, `access_token`, `refresh_token`,
+  `auth_token`, `api_key`, `secret_key`, `private_key`, `secret` or
+  `password`, or is exactly `token` (any case, any separator), comes back
+  as `[redacted by voog-mcp]`; an empty value stays visible;
+- the API token in use is removed by value from tool results, resource
+  contents and error messages (values under 12 characters are skipped);
+- a tool call whose arguments contain the placeholder is refused, and
+  `layouts_push` skips a file that contains it, so writing back what was
+  read cannot store the placeholder over the real secret.
+
+Do not work around a refusal by dropping the field from a `PUT`: where Voog
+replaces the whole object, that deletes the credential. Use `PATCH`, a
+per-key tool, or the Voog admin UI.
+
+Not covered: a secret under an ordinary field name, such as a token inside
+a webhook `url` or a key pasted into a page body or layout. The `voog` CLI
+and files written to disk (`site_snapshot`, `layouts_pull`) are not
+filtered either.
+
 ## `voog_list_my_sites` token-exposure note
 
 The `voog_list_my_sites` MCP tool (Phase 3 S6) accepts a Voog API

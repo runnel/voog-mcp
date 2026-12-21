@@ -18,6 +18,12 @@ from pathlib import Path
 from mcp.server import Server
 from mcp.server.stdio import stdio_server
 
+from voog._secrets import (
+    PLACEHOLDER,
+    contains_placeholder,
+    scrub_contents,
+    scrub_exception,
+)
 from voog.client import VoogClient
 from voog.config import (
     ConfigError,
@@ -272,6 +278,15 @@ class ClientFactory:
         self._cache[site_name] = client
         return client
 
+    def tokens_in_use(self, client: VoogClient) -> set[str]:
+        """Every API token a call may have touched.
+
+        *client* is passed in because a reload during the call drops it from
+        the cache; the cache adds the second site of a cross-site tool.
+        """
+        clients = [client, *self._cache.values()]
+        return {c.api_token for c in clients if isinstance(c.api_token, str)}
+
     def list_sites(self) -> list[dict[str, str]]:
         return [{"name": s.name, "host": s.host} for s in self._global_cfg.sites.values()]
 
@@ -362,6 +377,18 @@ async def run_server(
     async def handle_call_tool(name: str, arguments: dict | None):
         arguments = arguments or {}
         logger.debug("call_tool %s args=%s", name, _redact_arguments(arguments))
+        if contains_placeholder(arguments):
+            # The caller read an object, got a credential field redacted, and
+            # is now sending it back. Forwarding that would store the
+            # placeholder over the real secret on the live site.
+            return error_response(
+                f"tool '{name}': arguments contain '{PLACEHOLDER}', which stands in for a "
+                "credential hidden from an earlier response. Nothing was sent. Do not just "
+                "drop the field from a PUT: Voog may replace the whole object and delete the "
+                "credential. Change only the other keys, with PATCH or a per-key tool "
+                "(site_set_data, page_set_data, article_set_data), or ask the operator to "
+                "edit this object in the Voog admin UI."
+            )
         if name == "voog_list_sites":
             sites = factory.list_sites()
             return [{"type": "text", "text": str(sites)}]
@@ -406,11 +433,18 @@ async def run_server(
                 # the per-site request budget and daily quota — the rails
                 # that stop a runaway loop, on the tool that issues the
                 # most requests by far.
-                return await asyncio.to_thread(group.call_tool, name, arguments, client, factory)
-            return await asyncio.to_thread(group.call_tool, name, arguments, client)
-        except Exception:
-            logger.exception("tool %r raised an unhandled exception", name)
-            raise
+                result = await asyncio.to_thread(group.call_tool, name, arguments, client, factory)
+            else:
+                result = await asyncio.to_thread(group.call_tool, name, arguments, client)
+            return scrub_contents(result, factory.tokens_in_use(client))
+        except Exception as exc:
+            safe = scrub_exception(exc, factory.tokens_in_use(client))
+            if safe is exc:
+                logger.exception("tool %r raised an unhandled exception", name)
+                raise
+            # No traceback: it would print the original message to the log.
+            logger.error("tool %r raised an unhandled exception: %s", name, safe)
+            raise safe from None
 
     @server.list_resources()
     async def handle_list_resources():
@@ -423,7 +457,14 @@ async def run_server(
             if group.matches(uri_str):
                 site_name = _extract_site_from_uri(uri_str)
                 client = factory.for_site(site_name)
-                return await asyncio.to_thread(group.read_resource, uri_str, client)
+                try:
+                    contents = await asyncio.to_thread(group.read_resource, uri_str, client)
+                except Exception as exc:
+                    safe = scrub_exception(exc, factory.tokens_in_use(client))
+                    if safe is exc:
+                        raise
+                    raise safe from None
+                return scrub_contents(contents, factory.tokens_in_use(client))
         raise ValueError(f"Unknown resource URI: {uri_str}")
 
     async with stdio_server() as (read_stream, write_stream):

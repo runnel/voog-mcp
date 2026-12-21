@@ -158,6 +158,10 @@ class TestResolveSiteToken(unittest.TestCase):
         site = SiteConfig(name="x", host="x.com", api_key="vk_inline")
         self.assertEqual(resolve_site_token(site, env={}), "vk_inline")
 
+    def test_inline_api_key_is_trimmed(self):
+        site = SiteConfig(name="x", host="x.com", api_key="vk_inline\n")
+        self.assertEqual(resolve_site_token(site, env={}), "vk_inline")
+
     def test_env_var_used_when_only_one_set(self):
         site = SiteConfig(name="x", host="x.com", api_key_env="X_KEY")
         self.assertEqual(resolve_site_token(site, env={"X_KEY": "from_env"}), "from_env")

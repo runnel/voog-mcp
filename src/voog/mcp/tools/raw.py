@@ -67,7 +67,8 @@ def get_tools() -> list[Tool]:
                 "https://<host>/admin/api<path>. Use this when no typed "
                 "read tool covers the endpoint (forms, tickets, tags, "
                 "media_sets, etc.). Read-only — MCP hosts may skip the "
-                "destructive-action confirmation prompt."
+                "destructive-action confirmation prompt. Credential fields "
+                "(api_token, password, …) come back redacted."
             ),
             inputSchema={
                 "type": "object",
@@ -105,7 +106,8 @@ def get_tools() -> list[Tool]:
                 "request to https://<host>/admin/api/ecommerce/v1<path>. "
                 "Supports ?include=... and ?language_code=.... Read-only — "
                 "MCP hosts may skip the destructive-action confirmation "
-                "prompt."
+                "prompt. Credential fields (api_token, password, …) come "
+                "back redacted."
             ),
             inputSchema={
                 "type": "object",

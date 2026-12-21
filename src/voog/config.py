@@ -274,7 +274,7 @@ def resolve_site_token(site: SiteConfig, env: dict[str, str]) -> str:
                 "site %r uses inline api_key (no api_key_env) — env-var token resolution preferred for security",
                 site.name,
             )
-        return site.api_key
+        return site.api_key.strip()
     if site.api_key_env:
         raise ConfigError(
             f"env var '{site.api_key_env}' (referenced by site '{site.name}') is not set "
