@@ -17,9 +17,13 @@ from pathlib import Path
 
 from mcp.server import Server
 from mcp.server.stdio import stdio_server
-from mcp.types import CallToolResult
 
-from voog._secrets import PLACEHOLDER, contains_placeholder, scrub_text
+from voog._secrets import (
+    PLACEHOLDER,
+    contains_placeholder,
+    scrub_contents,
+    scrub_exception,
+)
 from voog.client import VoogClient
 from voog.config import (
     ConfigError,
@@ -130,22 +134,6 @@ def _redact_arguments(arguments: object) -> dict:
             result[key] = f"<truncated, {len(val)} chars>"
         else:
             result[key] = val
-    return result
-
-
-def _scrub_contents(result, tokens: set[str]):
-    """Remove known API tokens from a tool result or resource contents.
-
-    Works on the finished text, so it covers what field-name redaction
-    cannot see: an error string, a page body, a field with an unexpected
-    name. Blocks without text pass through untouched.
-    """
-    blocks = result.content if isinstance(result, CallToolResult) else result
-    for block in blocks:
-        for attr in ("text", "content"):
-            text = getattr(block, attr, None)
-            if isinstance(text, str):
-                setattr(block, attr, scrub_text(text, tokens))
     return result
 
 
@@ -395,8 +383,11 @@ async def run_server(
             # placeholder over the real secret on the live site.
             return error_response(
                 f"tool '{name}': arguments contain '{PLACEHOLDER}', which stands in for a "
-                "credential hidden from an earlier response. Nothing was sent. Leave that "
-                "field out, or change it in the Voog admin UI."
+                "credential hidden from an earlier response. Nothing was sent. Do not just "
+                "drop the field from a PUT: Voog may replace the whole object and delete the "
+                "credential. Change only the other keys, with PATCH or a per-key tool "
+                "(site_set_data, page_set_data, article_set_data), or ask the operator to "
+                "edit this object in the Voog admin UI."
             )
         if name == "voog_list_sites":
             sites = factory.list_sites()
@@ -445,10 +436,15 @@ async def run_server(
                 result = await asyncio.to_thread(group.call_tool, name, arguments, client, factory)
             else:
                 result = await asyncio.to_thread(group.call_tool, name, arguments, client)
-            return _scrub_contents(result, factory.tokens_in_use(client))
-        except Exception:
-            logger.exception("tool %r raised an unhandled exception", name)
-            raise
+            return scrub_contents(result, factory.tokens_in_use(client))
+        except Exception as exc:
+            safe = scrub_exception(exc, factory.tokens_in_use(client))
+            if safe is exc:
+                logger.exception("tool %r raised an unhandled exception", name)
+                raise
+            # No traceback: it would print the original message to the log.
+            logger.error("tool %r raised an unhandled exception: %s", name, safe)
+            raise safe from None
 
     @server.list_resources()
     async def handle_list_resources():
@@ -461,8 +457,14 @@ async def run_server(
             if group.matches(uri_str):
                 site_name = _extract_site_from_uri(uri_str)
                 client = factory.for_site(site_name)
-                contents = await asyncio.to_thread(group.read_resource, uri_str, client)
-                return _scrub_contents(contents, factory.tokens_in_use(client))
+                try:
+                    contents = await asyncio.to_thread(group.read_resource, uri_str, client)
+                except Exception as exc:
+                    safe = scrub_exception(exc, factory.tokens_in_use(client))
+                    if safe is exc:
+                        raise
+                    raise safe from None
+                return scrub_contents(contents, factory.tokens_in_use(client))
         raise ValueError(f"Unknown resource URI: {uri_str}")
 
     async with stdio_server() as (read_stream, write_stream):

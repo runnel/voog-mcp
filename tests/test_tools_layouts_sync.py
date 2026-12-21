@@ -8,6 +8,7 @@ from pathlib import Path
 from unittest.mock import MagicMock, patch
 
 from tests._test_helpers import _ann_get
+from voog._secrets import PLACEHOLDER
 from voog.mcp.tools import layouts_sync as layouts_sync_tools
 
 
@@ -597,6 +598,26 @@ class TestLayoutsPush(unittest.TestCase):
         self.assertEqual(breakdown["total"], 2)
         self.assertEqual(breakdown["succeeded"], 2)
         self.assertEqual(breakdown["failed"], 0)
+
+    def test_file_holding_the_redaction_placeholder_is_not_pushed(self):
+        client = _make_client()
+        client.put.return_value = {}
+        with tempfile.TemporaryDirectory() as tmpdir:
+            target = Path(tmpdir) / "tree"
+            _make_pulled_tree(
+                target,
+                manifest={
+                    "layouts/a.tpl": {"id": 1, "type": "layout", "updated_at": ""},
+                    "layouts/b.tpl": {"id": 2, "type": "layout", "updated_at": ""},
+                },
+                contents={"layouts/a.tpl": f"key = '{PLACEHOLDER}'", "layouts/b.tpl": "B"},
+            )
+            result = layouts_sync_tools.call_tool(
+                "layouts_push", {"target_dir": str(target), "files": None}, client
+            )
+        self.assertEqual([c.args[0] for c in client.put.call_args_list], ["/layouts/2"])
+        breakdown = json.loads(result[1].text)
+        self.assertEqual((breakdown["succeeded"], breakdown["failed"]), (1, 1))
 
     def test_pushes_only_specified_files(self):
         client = _make_client()

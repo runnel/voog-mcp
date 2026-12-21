@@ -7,7 +7,7 @@ values: ``GET /people`` and ``GET /ecommerce/v1/delivery_provider_configs``.
 import asyncio
 import json
 import unittest
-from unittest.mock import patch
+from unittest.mock import MagicMock, patch
 
 from tests.test_server_async_dispatch import _capture_handlers
 from voog._secrets import (
@@ -20,6 +20,8 @@ from voog._secrets import (
 from voog.client import VoogClient
 from voog.errors import error_response, success_response
 from voog.mcp.resources._helpers import json_response
+from voog.mcp.tools import clone as clone_tools
+from voog.mcp.tools import raw as raw_tools
 
 # Same length as a real Voog token. ``_capture_handlers`` configures a short
 # dummy one, so TestServerDispatch swaps this in when the client is built.
@@ -59,6 +61,7 @@ class TestIsSecretName(unittest.TestCase):
             "client_secret",
             "stripe_secret_key",
             "access_token",
+            "token",
         ):
             with self.subTest(name=name):
                 self.assertTrue(is_secret_name(name))
@@ -67,7 +70,7 @@ class TestIsSecretName(unittest.TestCase):
         for name in (
             "id",
             "code",
-            "token",
+            "page_token",
             "public_key",
             "key",
             "password_protected",
@@ -117,6 +120,10 @@ class TestScrubText(unittest.TestCase):
     def test_every_occurrence(self):
         text = f"a {SITE_TOKEN} b {SITE_TOKEN}"
         self.assertEqual(scrub_text(text, {SITE_TOKEN}), f"a {PLACEHOLDER} b {PLACEHOLDER}")
+
+    def test_untrimmed_secret_matches_its_escaped_form(self):
+        text = f"Illegal header value {(SITE_TOKEN + chr(10)).encode()!r}"
+        self.assertNotIn(SITE_TOKEN, scrub_text(text, {SITE_TOKEN + "\n"}))
 
     def test_short_value_is_ignored(self):
         self.assertEqual(scrub_text("dummy text", {"dummy", ""}), "dummy text")
@@ -185,6 +192,57 @@ class TestServerDispatch(unittest.TestCase):
         self.assertNotIn(SITE_TOKEN, result.content[0].text)
         self.assertIn(PLACEHOLDER, result.content[0].text)
 
+    def test_exception_raised_by_a_tool(self):
+        with (
+            patch.object(raw_tools, "call_tool", side_effect=ValueError(f"bad {SITE_TOKEN}")),
+            self.assertLogs("voog", level="ERROR") as logs,
+            self.assertRaises(RuntimeError) as caught,
+        ):
+            self._call("voog_admin_api_read", path="/people")
+        self.assertEqual(str(caught.exception), f"ValueError: bad {PLACEHOLDER}")
+        self.assertNotIn(SITE_TOKEN, "".join(logs.output))
+
+    def test_harmless_exception_is_passed_on_unchanged(self):
+        with (
+            patch.object(raw_tools, "call_tool", side_effect=ValueError("bad path")),
+            self.assertLogs("voog", level="ERROR"),
+            self.assertRaisesRegex(ValueError, "bad path"),
+        ):
+            self._call("voog_admin_api_read", path="/people")
+
+    def test_exception_raised_by_a_resource(self):
+        for text, expected in ((f"bad {SITE_TOKEN}", RuntimeError), ("bad", OSError)):
+            with (
+                self.subTest(text=text),
+                patch.object(VoogClient, "get", side_effect=OSError(text)),
+                self.assertRaises(expected) as caught,
+            ):
+                asyncio.run(self.handlers["read_resource"]("voog://test/articles/5"))
+            self.assertNotIn(SITE_TOKEN, str(caught.exception))
+
+    def test_ad_hoc_token_of_list_my_sites(self):
+        other = "f" * 32
+        with (
+            patch.dict("os.environ", {"OTHER_TOKEN": other + "\n"}),
+            patch.object(VoogClient, "get", side_effect=RuntimeError(f"bad {other}")),
+        ):
+            result = asyncio.run(
+                self.handlers["call_tool"]("voog_list_my_sites", {"token_env": "OTHER_TOKEN"})
+            )
+        self.assertTrue(result.isError)
+        self.assertNotIn(other, result.content[0].text)
+
+    def test_second_site_of_a_cross_site_tool(self):
+        other = "e" * 32
+
+        def clone(name, arguments, client, factory):
+            factory._cache["target"] = MagicMock(api_token=other)
+            return success_response({"note": f"{SITE_TOKEN} {other}"})
+
+        with patch.object(clone_tools, "call_tool", side_effect=clone):
+            result = self._call("site_clone", target_site="target", state_dir="/tmp/x")
+        self.assertEqual(json.loads(result[0].text), {"note": f"{PLACEHOLDER} {PLACEHOLDER}"})
+
     def test_text_resource(self):
         with patch.object(VoogClient, "get", return_value={"id": 5, "body": f"<p>{SITE_TOKEN}"}):
             result = asyncio.run(self.handlers["read_resource"]("voog://test/articles/5"))
@@ -201,7 +259,10 @@ class TestServerDispatch(unittest.TestCase):
             )
         put.assert_not_called()
         self.assertTrue(result.isError)
-        self.assertIn("Nothing was sent", result.content[0].text)
+        message = json.loads(result.content[0].text)["error"]
+        self.assertIn("Nothing was sent", message)
+        # Dropping the field from a whole-object PUT would delete the secret.
+        self.assertIn("Do not just drop the field", message)
 
     def test_write_with_a_real_secret_still_goes_through(self):
         with patch.object(VoogClient, "put", return_value=PROVIDER_CONFIGS[0]) as put:

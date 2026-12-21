@@ -119,11 +119,17 @@ transcript, so since v1.5.1 the MCP server filters its output
 
 - a field whose name ends in `api_token`, `access_token`, `refresh_token`,
   `auth_token`, `api_key`, `secret_key`, `private_key`, `secret` or
-  `password` (any case, any separator) comes back as
-  `[redacted by voog-mcp]`; an empty value stays visible;
-- the configured API token is removed from the finished text by value;
-- a tool call whose arguments contain the placeholder is refused, so a
-  read-edit-write round trip cannot overwrite the real secret.
+  `password`, or is exactly `token` (any case, any separator), comes back
+  as `[redacted by voog-mcp]`; an empty value stays visible;
+- the API token in use is removed by value from tool results, resource
+  contents and error messages (values under 12 characters are skipped);
+- a tool call whose arguments contain the placeholder is refused, and
+  `layouts_push` skips a file that contains it, so writing back what was
+  read cannot store the placeholder over the real secret.
+
+Do not work around a refusal by dropping the field from a `PUT`: where Voog
+replaces the whole object, that deletes the credential. Use `PATCH`, a
+per-key tool, or the Voog admin UI.
 
 Not covered: a secret under an ordinary field name, such as a token inside
 a webhook `url` or a key pasted into a page body or layout. The `voog` CLI

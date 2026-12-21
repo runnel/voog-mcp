@@ -47,6 +47,7 @@ from mcp.types import CallToolResult, TextContent, Tool
 
 from voog._concurrency import parallel_map
 from voog._manifest_push import ENDPOINT_BY_TYPE, verify_persisted
+from voog._secrets import PLACEHOLDER, contains_placeholder
 from voog.client import VoogClient
 from voog.errors import error_response, success_response
 from voog.mcp.tools._helpers import strip_site, validate_output_dir, write_json
@@ -443,6 +444,18 @@ def _layouts_push(arguments: dict, client: VoogClient) -> list[TextContent] | Ca
                 "file": rel_path,
                 "ok": False,
                 "error": f"read failed: {e}",
+            }
+            continue
+
+        if contains_placeholder(content):
+            results_by_path[rel_path] = {
+                "file": rel_path,
+                "ok": False,
+                "id": info.get("id"),
+                "error": (
+                    f"file contains '{PLACEHOLDER}', which stands in for a credential hidden "
+                    "from an earlier response; put the real value back before pushing"
+                ),
             }
             continue
 
