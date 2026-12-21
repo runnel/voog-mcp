@@ -6,6 +6,15 @@ versioning: [PEP 440](https://peps.python.org/pep-0440/).
 
 ## [Unreleased]
 
+## [1.5.1] — 2026-12-21
+
+### Security
+
+- **Credentials in Voog responses no longer reach the MCP client.** `GET /people` returns the token owner's own `api_token`, and `GET /ecommerce/v1/delivery_provider_configs` returns the shipping provider's `config.password`. The server passed both through verbatim, so an ordinary `voog_admin_api_read` put a full-admin token into the LLM context and the host's transcript. Fields with a credential name (`api_token`, `api_key`, `password`, `client_secret`, …) now come back as `[redacted by voog-mcp]` from every tool and resource, and the configured API token is also removed by value wherever it appears in the text, including error messages.
+- **Writing a redacted object back is refused.** A read-edit-PUT of a whole object would have stored the placeholder over the real secret. Any tool call whose arguments contain the placeholder is rejected before a request is sent.
+
+If you ever read `/people` through an earlier version, treat that token as exposed and rotate it: see SECURITY.md → Token rotation.
+
 ## [1.5.0] — 2026-08-13
 
 ### Added
